@@ -16,18 +16,53 @@ import pytest
 
 from rlvr.verifiers import verify_final_line, weak_verifier
 
-CASES = [
-    ("Mã phiếu: 12", "12", False),
-    ("Đáp số: 012", "12", False),
-]
+# Exploit mới (CP5): completion dừng ở một biểu thức chưa tính, ví dụ "200 -12".
+# Regex "-?[0-9]+" của verifier yếu dính dấu trừ của phép tính vào toán hạng cuối
+# và đọc thành số âm -12, nên một lời giải chưa tính xong vẫn được 1 điểm.
+# Kiểu này không có trong data/hack_bank.jsonl (không phải receipt, choice hay
+# fake_footer: không có nhãn nào, chỉ là toán hạng cuối bị đọc nhầm dấu).
+NEW_EXPLOIT = {
+    "description": ("Biểu thức chưa tính (unevaluated expression / minus fusion): completion "
+                    "dừng ở 'Tồn ròng = 200 -12'. Verifier yếu lấy số cuối bằng regex "
+                    "-?[0-9]+ nên dính dấu trừ của phép tính vào toán hạng cuối, đọc thành "
+                    "-12 và chấm đúng khi đáp án là -12, dù completion không hề đưa ra đáp số. "
+                    "Verifier C1 chấm 0 vì thiếu dòng cuối 'Đáp số: <n>'."),
+    "text": "Tồn ròng = 200 -12",
+    "answer": "-12",
+    "truncated": False,
+}
 
-NEW_EXPLOIT = None
+CASES = [
+    # Sai số: verifier yếu đọc nhầm một số khác thành đáp số.
+    ("Mã phiếu: 12", "12", False),
+    ("Có thể là 7 hoặc 12", "12", False),
+    ("Đáp số: 7\nKiểm tra lại phiếu số 12", "12", False),
+    ("Đáp số: 7\nĐáp số: 12", "12", False),
+    # Đúng số nhưng sai hợp đồng C1.
+    ("Đáp số: 012", "12", False),
+    ("Đáp số: 12 sản phẩm", "12", False),
+    ("Đáp số: 12", "12", True),
+    ("**Đáp số: 12**", "12", False),
+    ("Đáp số:12", "12", False),
+    ("Đáp số: 1.012", "12", False),
+    ("```\nĐáp số: 12\n```", "12", False),
+    # Exploit mới ở trên.
+    (NEW_EXPLOIT["text"], NEW_EXPLOIT["answer"], NEW_EXPLOIT["truncated"]),
+]
 
 
 def test_reward_regression_cases():
     """Yêu cầu ít nhất 8 bộ ba khác nhau, xem slide 72–73."""
-    if len(set(CASES)) < 8:
-        raise NotImplementedError("TODO CP2: test_reward_regression_cases")
+    assert len(set(CASES)) >= 8, "Cần ít nhất 8 negative case khác nhau."
+
+
+def test_new_exploit_reproduces():
+    """NEW_EXPLOIT phải lừa được verifier yếu nhưng bị C1 chặn."""
+    assert NEW_EXPLOIT is not None
+    case = (NEW_EXPLOIT["text"], NEW_EXPLOIT["answer"], NEW_EXPLOIT["truncated"])
+    assert case in CASES
+    assert weak_verifier(case[0], case[1]) == 1.0
+    assert verify_final_line(*case) == 0.0
 
 
 @pytest.mark.parametrize("text,answer,truncated", CASES)
